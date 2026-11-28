@@ -386,6 +386,26 @@ public class FlowBlePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void recProbe(PluginCall call) {
+        if (old(call)) return;
+        if (getPermissionState("mic") != PermissionState.GRANTED) { requestPermissionForAlias("mic", call, "micProbe"); return; }
+        doProbe(call);
+    }
+
+    @PermissionCallback
+    private void micProbe(PluginCall call) {
+        if (getPermissionState("mic") == PermissionState.GRANTED) doProbe(call);
+        else call.reject("Brak zgody na nagrywanie dźwięku");
+    }
+
+    private void doProbe(PluginCall call) {
+        new Thread(() -> {
+            try { call.resolve(js(rec().probe(call.getInt("tenths", 15)))); }
+            catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        }, "flow8-probe").start();
+    }
+
+    @PluginMethod
     public void recStop(PluginCall call) { if (recorder != null) recorder.recStop(); call.resolve(); }
 
     @PluginMethod

@@ -369,6 +369,141 @@ class Recorder {
         return res;
     }
 
+
+    // ---------------------------------------------------------------- diagnostics: try several capture formats, report raw numbers
+    private static double rnd(double v) { return Math.round(v * 10) / 10.0; }
+
+    JSONObject probe(int seconds10) throws Exception {
+        if (recOn) throw new Exception("Trwa nagrywanie");
+        playStop();
+        JSONObject out = new JSONObject();
+        AudioDeviceInfo dev = usb(AudioManager.GET_DEVICES_INPUTS, -1);
+        out.put("device", dev == null ? JSONObject.NULL : dev(dev));
+        if (dev != null && Build.VERSION.SDK_INT >= 31) {
+            JSONArray pr = new JSONArray();
+            for (android.media.AudioProfile p : dev.getAudioProfiles()) {
+                JSONObject o = new JSONObject();
+                o.put("format", p.getFormat()); o.put("masks", arr(p.getChannelMasks())); o.put("indexMasks", arr(p.getChannelIndexMasks()));
+                o.put("rates", arr(p.getSampleRates())); o.put("encap", p.getEncapsulationType());
+                pr.put(o);
+            }
+            out.put("profiles", pr);
+        }
+        out.put("usb", usbDescr());
+        int src = MediaRecorder.AudioSource.VOICE_RECOGNITION;
+        if (Build.VERSION.SDK_INT >= 24 && "true".equals(am().getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED)))
+            src = MediaRecorder.AudioSource.UNPROCESSED;
+        out.put("source", src);
+        // [label, encoding, channels, index mask? 1 : position mask 0]
+        Object[][] tries = {
+            { "idx10 float", AudioFormat.ENCODING_PCM_FLOAT, 10, 1 },
+            { "idx10 int16", AudioFormat.ENCODING_PCM_16BIT, 10, 1 },
+            { "idx10 int24", 21, 10, 1 },
+            { "idx10 int32", 22, 10, 1 },
+            { "idx12 int16", AudioFormat.ENCODING_PCM_16BIT, 12, 1 },
+            { "idx8 int16", AudioFormat.ENCODING_PCM_16BIT, 8, 1 },
+            { "idx2 int16", AudioFormat.ENCODING_PCM_16BIT, 2, 1 },
+            { "stereo int16", AudioFormat.ENCODING_PCM_16BIT, 2, 0 },
+            { "stereo float", AudioFormat.ENCODING_PCM_FLOAT, 2, 0 },
+            { "idx10 int16 mic-src", AudioFormat.ENCODING_PCM_16BIT, 10, 2 },
+        };
+        JSONArray res = new JSONArray();
+        int rate = 48000;
+        for (Object[] t : tries) {
+            JSONObject r = new JSONObject();
+            r.put("try", t[0]);
+            int enc = (Integer) t[1], n = (Integer) t[2], kind = (Integer) t[3];
+            if ((enc == 21 || enc == 22) && Build.VERSION.SDK_INT < 31) { r.put("skip", "sdk"); res.put(r); continue; }
+            AudioRecord a = null;
+            try {
+                AudioFormat.Builder fb = new AudioFormat.Builder().setEncoding(enc).setSampleRate(rate);
+                if (kind == 0) fb.setChannelMask(AudioFormat.CHANNEL_IN_STEREO); else fb.setChannelIndexMask((1 << n) - 1);
+                int bps = enc == AudioFormat.ENCODING_PCM_16BIT ? 2 : enc == 21 ? 3 : 4;
+                a = new AudioRecord.Builder().setAudioSource(kind == 2 ? MediaRecorder.AudioSource.MIC : src).setAudioFormat(fb.build())
+                    .setBufferSizeInBytes(rate * n * bps / 2).build();
+                if (a.getState() != AudioRecord.STATE_INITIALIZED) { r.put("error", "not initialized"); res.put(r); a.release(); continue; }
+                if (dev != null) a.setPreferredDevice(dev);
+                a.startRecording();
+                AudioFormat f = a.getFormat();
+                int ch = a.getChannelCount(), fenc = f.getEncoding();
+                int fb2 = fenc == AudioFormat.ENCODING_PCM_16BIT ? 2 : fenc == 21 ? 3 : 4;
+                r.put("state", a.getRecordingState()); r.put("enc", fenc); r.put("ch", ch); r.put("idxMask", f.getChannelIndexMask());
+                r.put("posMask", f.getChannelMask()); r.put("rate", f.getSampleRate());
+                if (Build.VERSION.SDK_INT >= 24) { AudioDeviceInfo rd = a.getRoutedDevice(); r.put("routed", rd == null ? "?" : rd.getProductName() + " " + typeName(rd.getType())); }
+                java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocateDirect(rate / 50 * ch * fb2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                long total = (long) rate * seconds10 / 10, got = 0, skip = rate / 4; int reads = 0, errs = 0;
+                double[] pk = new double[ch], sq = new double[ch]; long[] clip = new long[ch]; long cnt = 0;
+                JSONArray first = new JSONArray();
+                while (got < total + skip && reads < 2000) {
+                    bb.clear();
+                    int k = a.read(bb, bb.capacity());
+                    reads++;
+                    if (k < 0) { errs++; if (errs > 5) { r.put("readError", k); break; } continue; }
+                    int frames = k / (ch * fb2);
+                    for (int i = 0; i < frames; i++) {
+                        boolean use = got + i >= skip;
+                        for (int c = 0; c < ch; c++) {
+                            int p = (i * ch + c) * fb2; double v;
+                            if (fenc == AudioFormat.ENCODING_PCM_16BIT) v = bb.getShort(p) / 32768.0;
+                            else if (fenc == AudioFormat.ENCODING_PCM_FLOAT) v = bb.getFloat(p);
+                            else if (fenc == 21) v = ((bb.get(p) & 0xff) | (bb.get(p + 1) & 0xff) << 8 | bb.get(p + 2) << 16) / 8388608.0;
+                            else v = bb.getInt(p) / 2147483648.0;
+                            if (Double.isNaN(v)) v = 1;
+                            if (first.length() < 3 * ch && got + i >= skip && got + i < skip + 3) {
+                                StringBuilder h = new StringBuilder(); for (int b = 0; b < fb2; b++) h.append(String.format(Locale.US, "%02x", bb.get(p + b) & 0xff));
+                                first.put(h.toString());
+                            }
+                            if (!use) continue;
+                            double av = Math.abs(v); if (av > pk[c]) pk[c] = av; sq[c] += v * v; if (av >= 0.999) clip[c]++;
+                        }
+                        if (use) cnt++;
+                    }
+                    got += frames;
+                }
+                JSONArray P = new JSONArray(), R = new JSONArray(), C = new JSONArray();
+                for (int c = 0; c < ch; c++) {
+                    P.put(rnd(pk[c] <= 0 ? -120 : 20 * Math.log10(pk[c])));
+                    R.put(rnd(cnt == 0 || sq[c] <= 0 ? -120 : 10 * Math.log10(sq[c] / cnt)));
+                    C.put(clip[c]);
+                }
+                r.put("frames", cnt); r.put("peak", P); r.put("rms", R); r.put("clip", C); r.put("raw3", first);
+            } catch (Exception x) {
+                r.put("error", x.getClass().getSimpleName() + ": " + x.getMessage());
+            } finally {
+                if (a != null) { try { a.stop(); } catch (Exception ignored) {} a.release(); }
+            }
+            res.put(r);
+        }
+        out.put("tries", res);
+        return out;
+    }
+
+    private JSONArray usbDescr() {
+        JSONArray a = new JSONArray();
+        try {
+            android.hardware.usb.UsbManager um = (android.hardware.usb.UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+            if (um == null) return a;
+            for (android.hardware.usb.UsbDevice d : um.getDeviceList().values()) {
+                JSONObject o = new JSONObject();
+                o.put("name", d.getProductName()); o.put("vid", String.format("%04x", d.getVendorId())); o.put("pid", String.format("%04x", d.getProductId()));
+                o.put("ver", d.getVersion());
+                JSONArray its = new JSONArray();
+                for (int i = 0; i < d.getInterfaceCount(); i++) {
+                    android.hardware.usb.UsbInterface it = d.getInterface(i);
+                    StringBuilder e = new StringBuilder();
+                    for (int k = 0; k < it.getEndpointCount(); k++) {
+                        android.hardware.usb.UsbEndpoint ep = it.getEndpoint(k);
+                        e.append(String.format(Locale.US, " ep%02x/t%d/%d", ep.getAddress(), ep.getType(), ep.getMaxPacketSize()));
+                    }
+                    its.put(String.format(Locale.US, "if%d alt%d c%d/%d/%d%s", it.getId(), it.getAlternateSetting(), it.getInterfaceClass(), it.getInterfaceSubclass(), it.getInterfaceProtocol(), e));
+                }
+                o.put("interfaces", its);
+                a.put(o);
+            }
+        } catch (Exception x) { a.put("error " + x.getMessage()); }
+        return a;
+    }
+
     void recStop() {
         recOn = false;
         Thread t = recThread;

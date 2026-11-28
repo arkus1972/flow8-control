@@ -3,7 +3,7 @@
  * (one-way, map from the FLOW 8 manual). The app keeps its own state, saved on the device. */
 (() => {
   'use strict';
-  const APP_VERSION = '0.69'; // bump on every release (shown on the display)
+  const APP_VERSION = '0.70'; // bump on every release (shown on the display)
   document.getElementById('ver').textContent = 'v' + APP_VERSION;
   document.getElementById('ver').addEventListener('click', () => diagOpen());
 
@@ -2350,6 +2350,17 @@
     const kb = (box, t, f) => { const b = el('button', 'chan-switch small', { type: 'button' }); b.textContent = t; b.addEventListener('click', f); box.append(b); return b; };
     kb(uk, 'sprawdź', async () => { REC.dev = null; recPaint(); await recUsb(); recPaint(); });
     const tb = kb(uk, 'test 10 s', () => { if (!REC.on) recStartRec({ test: true, seconds: 10 }); });
+    const pbk = kb(uk, 'test diagnostyczny', async () => {
+      if (REC.on || pbk.disabled) return;
+      pbk.disabled = true; pbk.textContent = 'trwa test… (ok. 20 s)';
+      try {
+        const r = await NATIVE.recProbe({ tenths: 15 });
+        const t = 'FLOW 8 Control v' + APP_VERSION + ' diagnostyka USB ' + new Date().toISOString() + '\n' + JSON.stringify(r);
+        const a = el('textarea', 'm-copy'); a.value = t; uk.after(a);
+        (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Wynik skopiowany. Wklej go tutaj w rozmowie.'), () => { a.select(); toast('Zaznacz tekst poniżej i skopiuj.'); });
+      } catch (e) { toast(e.message || 'Test się nie udał'); }
+      pbk.disabled = false; pbk.textContent = 'test diagnostyczny';
+    });
     kb(uk, 'kopiuj raport', () => { const t = recReport(); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Raport skopiowany. Wklej go tutaj w rozmowie.'), () => { const a = el('textarea', 'm-copy'); a.value = t; uk.after(a); a.select(); }); });
     g.append(uk);
     // recording
