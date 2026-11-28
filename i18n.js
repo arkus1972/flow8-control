@@ -173,7 +173,7 @@
     ['ślady', 'tracks'], ['Głośność', 'Volume'], ['Balans', 'Balance'], ['Panorama', 'Pan'], ['Nazwa śladu', 'Track name'], ['Głośność w dB (od -60 do +10)', 'Volume in dB (-60 to +10)'],
     ['rozdziel pary stereo', 'split stereo pairs'], ['połącz pary stereo', 'join stereo pairs'], ['wyzeruj miks', 'reset mix'],
     ['Ustawić wszystkie ślady na 0 dB, środek, bez mute i solo?', 'Set all tracks to 0 dB, centre, no mute or solo?'],
-    ['Przytrzymaj nazwę śladu, żeby ją zmienić. Stuknij wartość dB, żeby ją wpisać. Miks zapisuje się przy nagraniu.', 'Hold a track name to rename it. Tap the dB value to type it. The mix is saved with the recording.'],
+    ['Suwak i gałkę panoramy przesuwaj palcem, dwa stuknięcia w gałkę ustawiają środek. Przytrzymaj nazwę śladu, żeby ją zmienić. Stuknij wartość dB, żeby ją wpisać. Miks zapisuje się przy nagraniu.', 'Drag the fader and the pan knob with your finger; double tap the knob to centre it. Hold a track name to rename it. Tap the dB value to type it. The mix is saved with the recording.'],
     ['eksport', 'export'], ['zrób miks stereo (WAV)', 'make stereo mix (WAV)'], ['wyślij miks', 'send mix'], ['wyślij ślady', 'send tracks'], ['zapisz w Muzyce', 'save to Music'],
     ['Nazwa pliku miksu', 'Mix file name'], ['Gotowy plik: ', 'Ready file: '], ['Zrobione miksy: ', 'Mixes made: '],
     ['Miks stereo powstaje z obecnych ustawień śladów, bez przerywania odtwarzania.', 'The stereo mix is made from the current track settings, playback keeps going.'],

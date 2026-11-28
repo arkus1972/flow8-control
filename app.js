@@ -3,7 +3,7 @@
  * (one-way, map from the FLOW 8 manual). The app keeps its own state, saved on the device. */
 (() => {
   'use strict';
-  const APP_VERSION = '0.72'; // bump on every release (shown on the display)
+  const APP_VERSION = '0.73'; // bump on every release (shown on the display)
   document.getElementById('ver').textContent = 'v' + APP_VERSION;
   document.getElementById('ver').addEventListener('click', () => diagOpen());
 
@@ -2497,34 +2497,49 @@
     g = grp(body, 'ślady');
     const box = el('div', 'pl-strips'); g.append(box);
     const rows = [];
+    // TX-6 style console: small pan knob on top (orange mark), vertical fader with its own meter, M / S keys below.
+    // Fader law: 0 dB at 3/4 of the travel, +10 dB at the top, -60 dB (off) at the bottom.
+    const vToP = d => d <= -60 ? 0 : d >= 0 ? 0.75 + d / 40 : 0.75 * Math.pow(10, d / 40);
+    const pToV = p => p >= 0.75 ? Math.min(10, (p - 0.75) * 40) : p <= 0.02 ? -60 : Math.max(-60, Math.round(40 * Math.log10(p / 0.75) * 2) / 2);
     const row = (s, master) => {
-      const r = el('div', 'pl-row' + (master ? ' master' : ''));
+      const r = el('div', 'pl-ch' + (master ? ' master' : ''));
       const nm = el('button', 'pl-name', { type: 'button', 'data-notr': master ? null : '' }); if (master) nm.removeAttribute('data-notr');
-      const meter = el('i', 'pl-meter'); nm.append(meter); const nt = el('span'); nm.append(nt);
-      const vol = el('input', 'pl-vol', { type: 'range', min: -60, max: 10, step: 0.5, value: master ? PL.mix.master : s.vol, 'aria-label': 'Głośność' });
+      const nt = el('span'); nm.append(nt);
+      const kn = el('div', 'pl-knob' + (master ? ' none' : ''), { role: 'slider', tabindex: master ? null : 0, 'aria-label': s && s.files.length === 2 ? 'Balans' : 'Panorama', 'aria-valuemin': -100, 'aria-valuemax': 100 });
+      const pv = el('div', 'pl-pv');
+      const fd = el('div', 'pl-fad', { role: 'slider', tabindex: 0, 'aria-label': 'Głośność', 'aria-valuemin': -60, 'aria-valuemax': 10 });
+      const lvl = el('i', 'pl-lvl'), slot = el('i', 'pl-slot'), cap = el('i', 'pl-cap'); fd.append(slot, lvl, cap);
       const vv = el('button', 'pl-db', { type: 'button' });
-      r.append(nm, vol, vv);
       const keys = el('div', 'pl-k');
-      let mu, so, pan;
+      r.append(nm, kn, pv, fd, vv, keys);
+      let mu, so;
+      const getV = () => master ? PL.mix.master : s.vol;
+      const setV = v => { v = Math.max(-60, Math.min(10, v)); if (master) PL.mix.master = v; else { s.vol = v; plStore(s); } plSend(); plPaint(); };
       if (!master) {
-        pan = el('input', 'pl-pan', { type: 'range', min: -1, max: 1, step: 0.05, value: s.pan, 'aria-label': s.files.length === 2 ? 'Balans' : 'Panorama' });
         mu = kb(keys, 'M', () => { s.mute = !s.mute; plStore(s); plSend(); plPaint(); }, 'pl-mute');
         so = kb(keys, 'S', () => { s.solo = !s.solo; plStore(s); plSend(); plPaint(); }, 'pl-solo');
-        keys.prepend(pan);
-        pan.addEventListener('input', () => { s.pan = +pan.value; if (Math.abs(s.pan) < 0.06) s.pan = 0; plStore(s); plSend(); });
-        pan.addEventListener('dblclick', () => { s.pan = 0; pan.value = 0; plStore(s); plSend(); });
+        // pan knob: drag up or right turns it right; double tap centres it
+        let kd = null, lastTap = 0;
+        const setPan = p => { p = Math.max(-1, Math.min(1, p)); if (Math.abs(p) < 0.04) p = 0; s.pan = p; plStore(s); plSend(); plPaint(); };
+        kn.addEventListener('pointerdown', e => { e.preventDefault(); kn.setPointerCapture(e.pointerId); kd = { x: e.clientX, y: e.clientY, p: s.pan, id: e.pointerId };
+          const now = Date.now(); if (now - lastTap < 300) { setPan(0); kd = null; } lastTap = now; });
+        kn.addEventListener('pointermove', e => { if (!kd || e.pointerId !== kd.id) return; setPan(kd.p + ((e.clientX - kd.x) - (e.clientY - kd.y)) / 140); });
+        ['pointerup', 'pointercancel'].forEach(k => kn.addEventListener(k, () => { kd = null; }));
+        kn.addEventListener('keydown', e => { const d = { ArrowUp: .05, ArrowRight: .05, ArrowDown: -.05, ArrowLeft: -.05 }[e.key]; if (d) { e.preventDefault(); setPan(s.pan + d); } });
         onHold(nm, () => { const v = (prompt('Nazwa śladu', s.name) || '').trim().slice(0, 20); if (v) { s.name = v; plStore(s); plSend(); plPaint(); } });
-        r.append(keys);
       }
-      vol.addEventListener('input', () => { const v = +vol.value; if (master) PL.mix.master = v; else { s.vol = v; plStore(s); } plSend(); plPaint(); });
+      // fader: relative drag, the cap never jumps to the finger
+      let fdr = null;
+      fd.addEventListener('pointerdown', e => { e.preventDefault(); fd.setPointerCapture(e.pointerId); fdr = { y: e.clientY, p: vToP(getV()), h: fd.clientHeight - 28, id: e.pointerId }; fd.classList.add('on'); });
+      fd.addEventListener('pointermove', e => { if (!fdr || e.pointerId !== fdr.id) return; setV(pToV(Math.max(0, Math.min(1, fdr.p - (e.clientY - fdr.y) / fdr.h)))); });
+      ['pointerup', 'pointercancel'].forEach(k => fd.addEventListener(k, () => { fdr = null; fd.classList.remove('on'); }));
+      fd.addEventListener('keydown', e => { const d = { ArrowUp: .5, ArrowDown: -.5, PageUp: 3, PageDown: -3 }[e.key]; if (d) { e.preventDefault(); setV(Math.max(-60, getV()) + d); } });
       vv.addEventListener('click', () => {
-        const cur = master ? PL.mix.master : s.vol;
-        const t = prompt('Głośność w dB (od -60 do +10)', String(cur).replace('.', ',')); if (t === null) return;
-        const v = Math.max(-60, Math.min(10, Math.round(parseFloat(t.replace(',', '.')) * 2) / 2)); if (isNaN(v)) return;
-        if (master) PL.mix.master = v; else { s.vol = v; plStore(s); } vol.value = v; plSend(); plPaint();
+        const t = prompt('Głośność w dB (od -60 do +10)', String(getV()).replace('.', ',')); if (t === null) return;
+        const v = Math.round(parseFloat(t.replace(',', '.')) * 2) / 2; if (!isNaN(v)) setV(v);
       });
       box.append(r);
-      rows.push({ s, master, nt, meter, vol, vv, mu, so, r });
+      rows.push({ s, master, nt, kn, pv, fd, lvl, cap, vv, mu, so, r });
     };
     PL.strips.forEach(s => row(s, false));
     row(null, true);
@@ -2532,7 +2547,7 @@
     kb(pk, PL.mix.split ? 'połącz pary stereo' : 'rozdziel pary stereo', () => { PL.meta.mix = Object.assign({}, PL.mix, { split: !PL.mix.split, strips: {} }); NATIVE.recMeta({ dir: PL.dir, meta: { mix: PL.meta.mix } }).catch(() => {}); NATIVE.playStop().catch(() => {}); openPlayer(PL.dir); });
     kb(pk, 'wyzeruj miks', () => { if (!confirm('Ustawić wszystkie ślady na 0 dB, środek, bez mute i solo?')) return; PL.meta.mix = { split: PL.mix.split, master: 0, strips: {} }; NATIVE.recMeta({ dir: PL.dir, meta: { mix: PL.meta.mix } }).catch(() => {}); NATIVE.playStop().catch(() => {}); openPlayer(PL.dir); });
     g.append(pk);
-    const hn = el('div', 'cfg-note'); hn.textContent = 'Przytrzymaj nazwę śladu, żeby ją zmienić. Stuknij wartość dB, żeby ją wpisać. Miks zapisuje się przy nagraniu.'; g.append(hn);
+    const hn = el('div', 'cfg-note'); hn.textContent = 'Suwak i gałkę panoramy przesuwaj palcem, dwa stuknięcia w gałkę ustawiają środek. Przytrzymaj nazwę śladu, żeby ją zmienić. Stuknij wartość dB, żeby ją wpisać. Miks zapisuje się przy nagraniu.'; g.append(hn);
     // export
     g = grp(body, 'eksport');
     const ek = el('div', 'cfg-keys');
@@ -2568,11 +2583,15 @@
         let pk = -90;
         if (w.master) { w.nt.textContent = 'master'; pk = PL.on ? Math.max(PL.l, PL.r) : -90; }
         else { w.nt.textContent = w.s.name; if (PL.on) w.s.files.forEach(f => { pk = Math.max(pk, PL.peaks[f] !== undefined ? PL.peaks[f] : -90); }); }
-        w.meter.style.width = Math.max(0, Math.min(100, (pk + 60) / 60 * 100)) + '%';
-        w.meter.classList.toggle('clip', pk > -0.5);
+        w.lvl.style.height = Math.max(0, Math.min(100, (pk + 60) / 60 * 100)) + '%';
+        w.lvl.classList.toggle('clip', pk > -0.5);
         const v = w.master ? PL.mix.master : w.s.vol;
         w.vv.textContent = v <= -60 ? '-∞' : fmt(v);
+        w.cap.style.bottom = 'calc(' + (vToP(v) * 100).toFixed(2) + '% - ' + (vToP(v) * 28).toFixed(1) + 'px)';
+        w.fd.setAttribute('aria-valuenow', v); w.fd.setAttribute('aria-valuetext', w.vv.textContent + ' dB');
         if (!w.master) {
+          const p = w.s.pan; w.kn.style.setProperty('--a', (p * 135) + 'deg'); w.kn.setAttribute('aria-valuenow', Math.round(p * 100));
+          w.pv.textContent = Math.abs(p) < 0.005 ? 'C' : (p < 0 ? 'L' : 'P') + Math.round(Math.abs(p) * 100);
           w.mu.setAttribute('aria-pressed', w.s.mute ? 'true' : 'false'); w.so.setAttribute('aria-pressed', w.s.solo ? 'true' : 'false');
           w.r.classList.toggle('dim', w.s.mute || (solo && !w.s.solo));
         }
