@@ -6,7 +6,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 app = root / 'android' / 'app'
 pkg = app / 'src' / 'main' / 'java' / 'com' / 'arkus1972' / 'flow8control'
 pkg.mkdir(parents=True, exist_ok=True)
-for f in ('FlowBlePlugin.java', 'MainActivity.java', 'Recorder.java'):
+for f in ('FlowBlePlugin.java', 'MainActivity.java', 'Recorder.java', 'UsbAudio.java'):
     shutil.copy(root / 'android-src' / f, pkg / f)
 
 # app icon (adaptive + legacy) and splash screen, drawn from icon.svg
@@ -48,6 +48,19 @@ if 'signingConfigs' not in t:
     }
     buildTypes {''', 1)
     t = re.sub(r'(release \{\n\s*minifyEnabled false)', r'\1\n            signingConfig signingConfigs.release', t, count=1)
+# native USB audio reader (android-src/cpp): pick the NDK and CMake the build machine already has
+import os
+sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or ''
+def newest(sub):
+    d = pathlib.Path(sdk) / sub
+    vs = sorted((p.name for p in d.iterdir() if p.is_dir() and p.name[0].isdigit()), key=lambda v: [int(x) for x in re.findall(r'\d+', v)]) if d.is_dir() else []
+    return vs[-1] if vs else None
+ndk, cmk = newest('ndk'), newest('cmake')
+print('ndk', ndk, 'cmake', cmk)
+if 'externalNativeBuild' not in t:
+    nb = '    externalNativeBuild {\n        cmake {\n            path file("../../android-src/cpp/CMakeLists.txt")\n' + (f'            version "{cmk}"\n' if cmk else '') + '        }\n    }\n'
+    if ndk: nb += f'    ndkVersion "{ndk}"\n'
+    t = t.replace('    buildTypes {', nb + '    buildTypes {', 1)
 g.write_text(t)
 print('patched', ver, code)
 print(t[t.find('signingConfigs'):t.find('signingConfigs') + 600])

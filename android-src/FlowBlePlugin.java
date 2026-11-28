@@ -380,9 +380,28 @@ public class FlowBlePlugin extends Plugin {
         else call.reject("Brak zgody na nagrywanie dźwięku");
     }
 
+    // first the mixer's USB port read directly (all 10 channels); if that fails, Android's own (stereo) input
     private void doRecStart(PluginCall call) {
-        try { call.resolve(js(rec().recStart(call.getData()))); }
-        catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        final org.json.JSONObject opt = call.getData();
+        if (!opt.optBoolean("direct", true)) { recAndroid(call, opt, null); return; }
+        UsbAudio.permission(getContext(), new UsbAudio.Done() {
+            public void ok(android.hardware.usb.UsbDevice d) {
+                new Thread(() -> {
+                    try { JSObject o = js(rec().recStartDirect(opt, d)); o.put("mode", "direct"); call.resolve(o); }
+                    catch (Exception e) { recAndroid(call, opt, e.getMessage()); }
+                }, "flow8-usb-open").start();
+            }
+            public void fail(String why) { recAndroid(call, opt, why); }
+        });
+    }
+
+    private void recAndroid(PluginCall call, org.json.JSONObject opt, String why) {
+        try {
+            JSObject o = js(rec().recStart(opt));
+            o.put("mode", "android");
+            if (why != null) o.put("directError", why);
+            call.resolve(o);
+        } catch (Exception e) { call.reject(String.valueOf(e.getMessage()) + (why != null ? " (USB: " + why + ")" : "")); }
     }
 
     @PluginMethod
@@ -400,8 +419,20 @@ public class FlowBlePlugin extends Plugin {
 
     private void doProbe(PluginCall call) {
         new Thread(() -> {
-            try { call.resolve(js(rec().probe(call.getInt("tenths", 15)))); }
-            catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+            try {
+                final org.json.JSONObject r = rec().probe(call.getInt("tenths", 15));
+                UsbAudio.permission(getContext(), new UsbAudio.Done() {
+                    public void ok(android.hardware.usb.UsbDevice d) {
+                        new Thread(() -> {
+                            try { r.put("direct", rec().probeDirect(d)); call.resolve(js(r)); }
+                            catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+                        }, "flow8-probe-usb").start();
+                    }
+                    public void fail(String why) {
+                        try { r.put("direct", "brak: " + why); call.resolve(js(r)); } catch (Exception e) { call.reject(why); }
+                    }
+                });
+            } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
         }, "flow8-probe").start();
     }
 

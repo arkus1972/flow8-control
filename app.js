@@ -3,7 +3,7 @@
  * (one-way, map from the FLOW 8 manual). The app keeps its own state, saved on the device. */
 (() => {
   'use strict';
-  const APP_VERSION = '0.70'; // bump on every release (shown on the display)
+  const APP_VERSION = '0.71'; // bump on every release (shown on the display)
   document.getElementById('ver').textContent = 'v' + APP_VERSION;
   document.getElementById('ver').addEventListener('click', () => diagOpen());
 
@@ -2323,7 +2323,8 @@
       const r = await NATIVE.recStart({ names: recNames(n), pairs: recPairs(n), name, test: !!o.test, seconds: o.seconds || 0, song: song ? song.name : '' });
       REC.on = true; REC.t = 0; REC.peaks = []; REC.max = []; REC.names = r.names || recNames(r.channels); REC.ch = r.channels; REC.bits = r.bits; REC.devName = r.device; REC.asked = r.asked;
       awake();
-      if (r.channels < (u && u.max ? u.max : 10)) toast('Android dał tylko ' + r.channels + ' z ' + (u && u.max ? u.max : 10) + ' kanałów. Nagrywam tyle, ile się da.');
+      REC.mode = r.mode;
+      if (r.mode === 'android') toast('Bezpośredni odczyt USB nie zadziałał' + (r.directError ? ' (' + r.directError + ')' : '') + '. Nagrywam przez Androida, prawdziwe są tylko 2 pierwsze ślady.');
     } catch (e) { toast(e.message || 'Nie udało się zacząć nagrywania'); }
     REC.busy = false; recPaint();
   }
@@ -2388,7 +2389,7 @@
       tm.textContent = REC.on ? mmss(REC.t) : '0:00';
       const u = usbIn(), n = REC.on ? REC.ch : (u && u.max ? u.max : 10);
       const perH = n * 48000 * 3 * 3600, freeB = REC.dev && REC.dev.free || 0;
-      sub.textContent = REC.on ? 'nagrywam ' + REC.ch + ' śladów, ' + REC.bits + ' bit' : u ? 'gotowy, ' + n + ' śladów' : 'brak karty USB';
+      sub.textContent = REC.on ? 'nagrywam ' + REC.ch + ' śladów, ' + REC.bits + ' bit' + (REC.mode === 'android' ? ' (przez Androida)' : '') : u ? 'gotowy, ' + n + ' śladów' : 'brak karty USB';
       const song = curSet().songs[S.songI];
       nameB.textContent = S.recName || (song ? song.name : 'data i godzina');
       free.textContent = freeB ? 'Wolne miejsce: ' + sizeText(freeB) + ', starczy na około ' + mmss(freeB / perH * 3600) + ' nagrania ' + n + ' śladów.' : '';

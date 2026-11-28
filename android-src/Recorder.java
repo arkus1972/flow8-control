@@ -258,13 +258,54 @@ class Recorder {
         if (r == null) throw new Exception("Android nie otworzył wejścia USB (" + err + ")");
         final int ch = r.getChannelCount();
         final boolean flt = enc == AudioFormat.ENCODING_PCM_FLOAT;
-        final int bits = flt ? 24 : 16;
+        try { r.startRecording(); } catch (Exception x) { r.release(); throw x; }
+        if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { r.release(); throw new Exception("Nagrywanie nie wystartowało (mikrofon zajęty?)"); }
+        AudioDeviceInfo routed = Build.VERSION.SDK_INT >= 24 ? r.getRoutedDevice() : dev;
+        final AudioRecord rec = r;
+        final int block = rate / 50;                                   // 20 ms
+        final float[] fb = flt ? new float[block * ch] : null;
+        final short[] sb = flt ? null : new short[block * ch];
+        Src asrc = new Src() {
+            public int read() { int got = flt ? rec.read(fb, 0, fb.length, AudioRecord.READ_BLOCKING) : rec.read(sb, 0, sb.length); return got < 0 ? got : got / ch; }
+            public double get(int i, int c) { return flt ? fb[i * ch + c] : sb[i * ch + c] / 32768.0; }
+            public void close() { try { rec.stop(); } catch (Exception ignored) {} rec.release(); }
+        };
+        String devName = routed != null ? String.valueOf(routed.getProductName()) + " (" + typeName(routed.getType()) + ")" : "?";
+        return startTake(opt, asrc, ch, flt ? 24 : 16, rate, devName + ", Android", want);
+    }
 
+    /** a source of interleaved frames: Android's AudioRecord or the direct USB reader */
+    interface Src { int read() throws Exception; double get(int frame, int ch); void close(); }
+
+    /** the mixer's USB port read directly (all channels), see UsbAudio */
+    JSONObject recStartDirect(JSONObject opt, android.hardware.usb.UsbDevice usbDev) throws Exception {
+        if (recOn) throw new Exception("Już nagrywam");
+        playStop();
+        final UsbAudio u = UsbAudio.open(ctx, usbDev, opt.optInt("rate", 48000));
+        final int ch = u.desc.ch, sub = u.desc.subslot;
+        final byte[] buf = new byte[u.desc.maxp * 8 + 64];
+        Src src = new Src() {
+            int errs = 0;
+            public int read() {
+                int n = u.read(buf);
+                if (n < 0) { if (++errs > 50) return n; return 0; }
+                errs = 0;
+                return n / (ch * sub);
+            }
+            public double get(int i, int c) { return UsbAudio.sample(buf, i, c, ch, sub); }
+            public void close() { u.close(); }
+        };
+        try {
+            return startTake(opt, src, ch, sub == 2 ? 16 : 24, u.rate, usbDev.getProductName() + ", USB bezpośrednio", ch);
+        } catch (Exception x) { u.close(); throw x; }
+    }
+
+    private JSONObject startTake(JSONObject opt, final Src src, final int ch, final int bits, final int rate, String devName, int want) throws Exception {
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(new Date());
         String title = safe(opt.optString("name", ""));
         boolean test = opt.optBoolean("test", false);
         final File dir = new File(root(), stamp + (test ? " test" : "") + (title.isEmpty() ? "" : " " + title));
-        if (!dir.mkdirs()) { r.release(); throw new IOException("Nie mogę utworzyć folderu"); }
+        if (!dir.mkdirs()) { src.close(); throw new IOException("Nie mogę utworzyć folderu"); }
         JSONArray names = opt.optJSONArray("names");
         final WavOut[] w = new WavOut[ch];
         final JSONArray files = new JSONArray(), trackNames = new JSONArray();
@@ -276,48 +317,43 @@ class Recorder {
                 w[c] = new WavOut(new File(dir, fn), 1, bits, rate);
                 files.put(fn); trackNames.put(nm);
             }
-            r.startRecording();
         } catch (Exception x) {
-            r.release();
+            src.close();
             for (WavOut o : w) if (o != null) try { o.close(); } catch (IOException ignored) {}
             throw x;
         }
-        if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { r.release(); throw new Exception("Nagrywanie nie wystartowało (mikrofon zajęty?)"); }
-
-        AudioDeviceInfo routed = Build.VERSION.SDK_INT >= 24 ? r.getRoutedDevice() : dev;
         final JSONObject meta = new JSONObject();
         meta.put("name", title); meta.put("date", stamp); meta.put("rate", rate); meta.put("bits", bits);
         meta.put("channels", ch); meta.put("files", files); meta.put("names", trackNames); meta.put("test", test);
-        meta.put("device", routed != null ? String.valueOf(routed.getProductName()) + " (" + typeName(routed.getType()) + ")" : "?");
+        meta.put("device", devName);
         meta.put("asked", want);
         if (opt.has("pairs")) meta.put("pairs", opt.get("pairs"));
         if (opt.has("song")) meta.put("song", opt.get("song"));
 
-        final AudioRecord rec = r;
         final long limit = opt.optDouble("seconds", 0) > 0 ? (long) (opt.optDouble("seconds", 0) * rate) : 0;
         recOn = true;
         recThread = new Thread(() -> {
-            int block = rate / 50;                                     // 20 ms
-            float[] fb = flt ? new float[block * ch] : null;
-            short[] sb = flt ? null : new short[block * ch];
-            byte[][] ob = new byte[ch][block * bits / 8];
+            byte[][] ob = new byte[ch][rate / 10 * bits / 8];
             float[] peak = new float[ch], hold = new float[ch];
             long frames = 0, lastEmit = 0, lastDisk = 0; String reason = "stop";
             try {
                 while (recOn) {
-                    int got = flt ? rec.read(fb, 0, fb.length, AudioRecord.READ_BLOCKING) : rec.read(sb, 0, sb.length);
-                    if (got < 0) { reason = "błąd odczytu " + got; break; }
-                    int fr = got / ch;
+                    int fr = src.read();
+                    if (fr < 0) { reason = "błąd odczytu " + fr; break; }
                     if (fr == 0) continue;
                     for (int c = 0; c < ch; c++) {
+                        if (ob[c].length < fr * bits / 8) ob[c] = new byte[fr * bits / 8];
                         byte[] o = ob[c]; int p = 0; float pk = peak[c];
                         for (int i = 0; i < fr; i++) {
-                            float v = flt ? fb[i * ch + c] : sb[i * ch + c] / 32768f;
-                            float a = Math.abs(v); if (a > pk) pk = a;
-                            if (flt) {
-                                int s = (int) Math.max(-8388608, Math.min(8388607, Math.round(v * 8388607.0)));
-                                o[p++] = (byte) s; o[p++] = (byte) (s >> 8); o[p++] = (byte) (s >> 16);
-                            } else { short s = sb[i * ch + c]; o[p++] = (byte) s; o[p++] = (byte) (s >> 8); }
+                            double v = src.get(i, c);
+                            float a = (float) Math.abs(v); if (a > pk) pk = a;
+                            if (bits == 24) {
+                                int q = (int) Math.max(-8388608, Math.min(8388607, Math.round(v * 8388608.0)));
+                                o[p++] = (byte) q; o[p++] = (byte) (q >> 8); o[p++] = (byte) (q >> 16);
+                            } else {
+                                int q = (int) Math.max(-32768, Math.min(32767, Math.round(v * 32768.0)));
+                                o[p++] = (byte) q; o[p++] = (byte) (q >> 8);
+                            }
                         }
                         peak[c] = pk;
                         if (pk > hold[c]) hold[c] = pk;
@@ -342,8 +378,7 @@ class Recorder {
                 reason = "błąd: " + x.getMessage();
             } finally {
                 recOn = false;
-                try { rec.stop(); } catch (Exception ignored) {}
-                rec.release();
+                src.close();
                 long size = 0;
                 for (WavOut o : w) { try { o.close(); } catch (IOException ignored) {} size += o.bytes + 44; }
                 try {
@@ -365,10 +400,50 @@ class Recorder {
 
         JSONObject res = new JSONObject();
         res.put("dir", dir.getName()); res.put("channels", ch); res.put("bits", bits); res.put("rate", rate);
-        res.put("asked", want); res.put("names", trackNames); res.put("device", meta.optString("device"));
+        res.put("asked", want); res.put("names", trackNames); res.put("device", devName);
         return res;
     }
 
+    /** direct USB in the diagnostic: descriptor, rate and 1.5 s of levels per channel */
+    JSONObject probeDirect(android.hardware.usb.UsbDevice usbDev) throws JSONException {
+        JSONObject r = new JSONObject();
+        UsbAudio u = null;
+        try {
+            u = UsbAudio.open(ctx, usbDev, 48000);
+            r.put("desc", u.desc.json()); r.put("rate", u.rate); r.put("rateNote", u.rateNote);
+            int ch = u.desc.ch, sub = u.desc.subslot;
+            byte[] buf = new byte[u.desc.maxp * 8 + 64];
+            double[] pk = new double[ch], sq = new double[ch]; long cnt = 0; int reads = 0, errs = 0, empty = 0; long bytes = 0;
+            long t0 = System.currentTimeMillis();
+            JSONArray first = new JSONArray();
+            while (System.currentTimeMillis() - t0 < 1800 && reads < 4000) {
+                int n = u.read(buf); reads++;
+                if (n < 0) { errs++; if (errs > 50) { r.put("readError", n); break; } continue; }
+                if (n == 0) { empty++; continue; }
+                bytes += n;
+                int fr = n / (ch * sub);
+                boolean use = System.currentTimeMillis() - t0 > 300;
+                for (int i = 0; i < fr; i++) {
+                    for (int c = 0; c < ch; c++) {
+                        double v = UsbAudio.sample(buf, i, c, ch, sub);
+                        if (first.length() < ch && use) first.put(rnd(v * 1000) / 1000.0);
+                        if (!use) continue;
+                        double a = Math.abs(v); if (a > pk[c]) pk[c] = a; sq[c] += v * v;
+                    }
+                    if (use) cnt++;
+                }
+            }
+            JSONArray P = new JSONArray(), R = new JSONArray();
+            for (int c = 0; c < ch; c++) { P.put(rnd(pk[c] <= 0 ? -120 : 20 * Math.log10(pk[c]))); R.put(rnd(cnt == 0 || sq[c] <= 0 ? -120 : 10 * Math.log10(sq[c] / cnt))); }
+            r.put("frames", cnt); r.put("bytes", bytes); r.put("reads", reads); r.put("errs", errs); r.put("empty", empty);
+            r.put("peak", P); r.put("rms", R); r.put("first", first);
+        } catch (Exception x) {
+            r.put("error", x.getMessage());
+        } finally {
+            if (u != null) u.close();
+        }
+        return r;
+    }
 
     // ---------------------------------------------------------------- diagnostics: try several capture formats, report raw numbers
     private static double rnd(double v) { return Math.round(v * 10) / 10.0; }
