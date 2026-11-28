@@ -937,3 +937,23 @@ html.v-meters .big { display: grid; grid-template-columns: repeat(8, minmax(0, 1
 .pl-solo[aria-pressed="true"] { background: #F2B807; color: #1C1C1C; }
 .pl-ico svg { width: 20px; height: 20px; fill: currentColor; display: block; margin: auto; }
 .pl-ch.master .pl-name { font-size: 9px; padding: 0; }
+/* player console on a low landscape screen: the whole console fits the screen height under the page header */
+@media (orientation: landscape) and (max-height: 520px) {
+  .pl-strips { --plf: max(110px, calc(100dvh - 186px)); padding: 6px 6px 6px; }
+  .pl-ch { grid-template-rows: 18px 30px 12px var(--plf) 16px auto; gap: 1px; max-width: 110px; }
+  .pl-name { height: 18px; }
+  .pl-knob { width: 24px; height: 24px; }
+  .pl-knob::after { top: 2px; height: 8px; transform-origin: 50% 10px; }
+  .pl-pv { height: 12px; line-height: 12px; font-size: 9px; }
+  .pl-fad { height: var(--plf); }
+  .pl-lvl { background-size: 100% var(--plf); }
+  .pl-db { height: 16px; font-size: 11px; }
+}
+/* in landscape the track console takes the full width of the page, so every fader gets room */
+@media (orientation: landscape) {
+  .pl-grp { grid-column: 1 / -1; }
+  .pl-ch { max-width: 120px; }
+  .pl-k { grid-auto-flow: column; justify-content: center; gap: 4px; }
+  .pl-k .chan-switch.small { width: 40px; height: 28px; }
+  .pl-cap { width: 34px; left: calc(50% - 17px); }
+}

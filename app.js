@@ -3,7 +3,7 @@
  * (one-way, map from the FLOW 8 manual). The app keeps its own state, saved on the device. */
 (() => {
   'use strict';
-  const APP_VERSION = '0.73'; // bump on every release (shown on the display)
+  const APP_VERSION = '0.74'; // bump on every release (shown on the display)
   document.getElementById('ver').textContent = 'v' + APP_VERSION;
   document.getElementById('ver').addEventListener('click', () => diagOpen());
 
@@ -2494,7 +2494,7 @@
     choice(g, 'słuchaj przez', () => PL.usb, v => { PL.usb = v; if (PL.on) { NATIVE.playStop().then(() => NATIVE.playStart({ usb: v })).catch(() => {}); } }, [['telefon', false], ['mikser USB', true]]);
     const un = el('div', 'cfg-note'); un.textContent = '„mikser USB” wysyła miks z powrotem do FLOW 8 (USB 1/2). Żeby go usłyszeć, ustaw w Ustawieniach miksera kanał 5/6 na USB.'; g.append(un);
     // the track mixer
-    g = grp(body, 'ślady');
+    g = grp(body, 'ślady'); g.classList.add('pl-grp');
     const box = el('div', 'pl-strips'); g.append(box);
     const rows = [];
     // TX-6 style console: small pan knob on top (orange mark), vertical fader with its own meter, M / S keys below.
