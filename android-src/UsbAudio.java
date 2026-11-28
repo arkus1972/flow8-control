@@ -157,7 +157,9 @@ class UsbAudio {
             }
             if (!c.setInterface(alt)) throw new Exception("Mikser nie włączył strumienia USB");
             long h = isoStart(c.getFileDescriptor(), d.ep, d.maxp);
-            if (h <= 0) throw new Exception("Nie mogę czytać z USB (błąd " + (-h) + ")");
+            // the handle is a native pointer: on arm64 Android it carries a tag in the top byte, so it can look negative.
+            // Only 0 and -1..-4095 (minus errno) are errors.
+            if (h == 0 || (h < 0 && h > -4096)) throw new Exception("Nie mogę czytać z USB (błąd " + (-h) + ")");
             u.handle = h;
             return u;
         } catch (Exception x) {
@@ -170,7 +172,7 @@ class UsbAudio {
     int read(byte[] out) { return isoRead(handle, out); }
 
     void close() {
-        if (handle > 0) { try { isoStop(handle); } catch (Throwable ignored) {} handle = 0; }
+        if (handle != 0) { try { isoStop(handle); } catch (Throwable ignored) {} handle = 0; }
         try { if (asZero != null) conn.setInterface(asZero); } catch (Exception ignored) {}
         try { conn.releaseInterface(asAlt); } catch (Exception ignored) {}
         try { if (ac != null) conn.releaseInterface(ac); } catch (Exception ignored) {}
