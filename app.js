@@ -3,7 +3,7 @@
  * (one-way, map from the FLOW 8 manual). The app keeps its own state, saved on the device. */
 (() => {
   'use strict';
-  const APP_VERSION = '0.74'; // bump on every release (shown on the display)
+  const APP_VERSION = '0.75'; // bump on every release (shown on the display)
   document.getElementById('ver').textContent = 'v' + APP_VERSION;
   document.getElementById('ver').addEventListener('click', () => diagOpen());
 
@@ -1902,7 +1902,7 @@
       const dragging = now - o.dragAt < 1200;
       o.val.classList.toggle('set', dragging);
       o.val.textContent = dragging ? levelDb(S.levels[S.bus][i]) : S.mutes[i] ? 'mute' : live ? (db < -70 ? '-∞' : fmt(Math.round(db))) .replace(/[,.]0$/, '') : levelDb(S.levels[S.bus][i]).replace(/,\d$/, '');
-      o.name.textContent = c.master ? BUSES[S.bus].short : S.names[i];
+      o.name.textContent = c.master ? tr(BUSES[S.bus].short) : S.names[i];
       o.name.classList.toggle('sel', i === S.sel);
     });
   }
@@ -1949,7 +1949,7 @@
 
       r.strip.classList.toggle('sel', sel);
       r.strip.classList.toggle('locked', lk(i));
-      r.name.textContent = c.master ? bus.short : S.names[i];
+      r.name.textContent = c.master ? tr(bus.short) : S.names[i];
       r.knob.style.setProperty('--a', (-135 + S.gains[i] / 127 * 270) + 'deg');
       r.kl.textContent = 'gain ' + gainDb(S.gains[i]).replace(/,0$/, '') + ' dB';
       r.knob.setAttribute('aria-valuenow', S.gains[i]);
@@ -2266,12 +2266,12 @@
   const sizeText = b => b > 1e9 ? (b / 1e9).toFixed(1).replace('.', window.LANG === 'en' ? '.' : ',') + ' GB' : Math.max(0, Math.round(b / 1e6)) + ' MB';
   // FLOW 8 in USB "recording" mode: channels 1-4, 5/6 L+R, 7/8 L+R, then main L+R (to be confirmed on the mixer)
   function recNames(n) {
-    const out = [];
+    const out = [], R = window.LANG === 'en' ? ' R' : ' P';
     for (let k = 0; k < n; k++) {
       if (k < 4) out.push(S.names[k]);
-      else if (k < 6) out.push(S.names[4] + (k === 4 ? ' L' : ' P'));
-      else if (k < 8) out.push(S.names[5] + (k === 6 ? ' L' : ' P'));
-      else if (k < 10) out.push((S.names[7] || 'main') + (k === 8 ? ' L' : ' P'));
+      else if (k < 6) out.push(S.names[4] + (k === 4 ? ' L' : R));
+      else if (k < 8) out.push(S.names[5] + (k === 6 ? ' L' : R));
+      else if (k < 10) out.push((S.names[7] || 'main') + (k === 8 ? ' L' : R));
       else out.push('USB ' + (k + 1));
     }
     return out;
@@ -2591,7 +2591,7 @@
         w.fd.setAttribute('aria-valuenow', v); w.fd.setAttribute('aria-valuetext', w.vv.textContent + ' dB');
         if (!w.master) {
           const p = w.s.pan; w.kn.style.setProperty('--a', (p * 135) + 'deg'); w.kn.setAttribute('aria-valuenow', Math.round(p * 100));
-          w.pv.textContent = Math.abs(p) < 0.005 ? 'C' : (p < 0 ? 'L' : 'P') + Math.round(Math.abs(p) * 100);
+          w.pv.textContent = Math.abs(p) < 0.005 ? 'C' : (p < 0 ? 'L' : window.LANG === 'en' ? 'R' : 'P') + Math.round(Math.abs(p) * 100);
           w.mu.setAttribute('aria-pressed', w.s.mute ? 'true' : 'false'); w.so.setAttribute('aria-pressed', w.s.solo ? 'true' : 'false');
           w.r.classList.toggle('dim', w.s.mute || (solo && !w.s.solo));
         }
